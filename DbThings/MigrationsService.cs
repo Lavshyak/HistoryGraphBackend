@@ -25,7 +25,7 @@ public class MigrationsService
         public const string Label = "MIGRATION";
     }
 
-    public async Task<bool> GetIsMigrationApplied(string id)
+    public async Task<bool> GetIsMigrationExists(string id)
     {
         var cursor = await _sessionMigrations.RunAsync($@"
             RETURN EXISTS {{
@@ -44,7 +44,7 @@ public class MigrationsService
 
     public async Task TryApplyMigrationToHistory(string id, string description, Func<IAsyncQueryRunner, Task> func)
     {
-        var isApplied = await GetIsMigrationApplied(id);
+        var (isApplied, wts) = await GetIsMigrationExists(id);
         if (!isApplied)
         {
             try
@@ -73,13 +73,13 @@ public class MigrationsService
 
     public async Task TryApplyMigrationToMigrations(string id, string description, Func<IAsyncQueryRunner, Task> func)
     {
-        var isApplied = await GetIsMigrationApplied(id);
+        var isApplied = await GetIsMigrationExists(id);
         if (!isApplied)
         {
             try
             {
                 await using var transaction1 = await _sessionMigrations.BeginTransactionAsync();
-                await BeginMigration(_sessionMigrations, new Migration(id, description));
+                var wts = await BeginMigration(_sessionMigrations, new Migration(id, description));
                 try
                 {
                     await func(transaction1);
@@ -99,35 +99,55 @@ public class MigrationsService
             }
         }
     }
-
-    public async Task BeginMigration(IAsyncQueryRunner transaction, Migration migration)
+    
+    /// <summary>
+    /// 
+    /// </summary>
+    /// <param name="transaction"></param>
+    /// <param name="migration"></param>
+    /// <returns>wts</returns>
+    public async Task<string> BeginMigration(IAsyncQueryRunner transaction, Migration migration)
     {
+        var wts = Guid.NewGuid().ToString();
         var cursor = await transaction.RunAsync($@"
-             MERGE (m:{Migration.Label} {{id: $id}})
-             ON CREATE SET
-                m.description = $description
-                m.finished = false
-             RETURN count(m) AS createdCount
+             MATCH (m:{Migration.Label} {{id: $id}})
+             RETURN true AS exists
+             UNION
+             CREATE (m:{Migration.Label} {{id: $id, description = $description, finished = false, wts = $wts}})
+             RETURN true AS success
         ", new
         {
             id = migration.Id,
             description = migration.Description,
+            wts = Guid.NewGuid().ToString()
         });
 
-        var list = await cursor.ToListAsync();
+        var record = await cursor.SingleAsync();
+        if (!record.TryGetValue("success", out var isSuccess) || isSuccess is not true)
+        {
+            throw new InvalidOperationException();
+        }
+        
+        return wts;
     }
 
-    public async Task FinishMigration(IAsyncQueryRunner transaction, string migrationId)
+    public async Task FinishMigration(IAsyncQueryRunner transaction, string migrationId, string wts)
     {
         var cursor = await transaction.RunAsync($@"
-             MATCH (m:{Migration.Label} {{id: $id}})
+             MATCH (m:{Migration.Label} {{id: $id, wts: $wts}})
              SET m.finished = true
+             RETURN true AS success
         ", new
         {
             id = migrationId,
+            wts = wts
         });
 
-        var list = await cursor.ToListAsync();
+        var record = await cursor.SingleAsync();
+        if (!record.TryGetValue("success", out var isSuccess) || isSuccess is not true)
+        {
+            throw new InvalidOperationException();
+        }
     }
 
     public async Task EnsureMigrationDeleted(IAsyncQueryRunner transaction, string migrationId)
