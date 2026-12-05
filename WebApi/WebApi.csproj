@@ -23,4 +23,12 @@
       <ProjectReference Include="..\Shared\Shared.csproj" />
     </ItemGroup>
 
+    <ItemGroup>
+      <_ContentIncludedByDefault Remove="bin\Debug\net9.0\appsettings.Development.json" />
+      <_ContentIncludedByDefault Remove="bin\Debug\net9.0\appsettings.json" />
+      <_ContentIncludedByDefault Remove="bin\Debug\net9.0\WebApi.deps.json" />
+      <_ContentIncludedByDefault Remove="bin\Debug\net9.0\WebApi.runtimeconfig.json" />
+      <_ContentIncludedByDefault Remove="bin\Debug\net9.0\WebApi.staticwebassets.endpoints.json" />
+    </ItemGroup>
+
 </Project>
