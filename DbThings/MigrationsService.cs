@@ -44,18 +44,18 @@ public class MigrationsService
 
     public async Task TryApplyMigrationToHistory(string id, string description, Func<IAsyncQueryRunner, Task> func)
     {
-        var (isApplied, wts) = await GetIsMigrationExists(id);
+        var isApplied = await GetIsMigrationExists(id);
         if (!isApplied)
         {
             try
             {
                 await using var transaction1 = await _dataBase.BeginTransactionAsync();
-                await BeginMigration(_sessionMigrations, new Migration(id, description));
+                var wts = await BeginMigration(_sessionMigrations, new Migration(id, description));
                 try
                 {
                     await func(transaction1);
                     await transaction1.CommitAsync();
-                    await FinishMigration(_sessionMigrations, id);
+                    await FinishMigration(_sessionMigrations, id, wts);
                 }
                 catch (Exception ex)
                 {
@@ -84,7 +84,7 @@ public class MigrationsService
                 {
                     await func(transaction1);
                     await transaction1.CommitAsync();
-                    await FinishMigration(_sessionMigrations, id);
+                    await FinishMigration(_sessionMigrations, id, wts);
                 }
                 catch (Exception ex)
                 {

@@ -20,6 +20,13 @@ public class HistoryController : ControllerBase
         _eventsRepository = eventsRepository;
     }
 
+    public record SearchParams(string[] Keywords);
+    [HttpGet]
+    public async Task Search(SearchParams searchParams)
+    {
+        
+    }
+
     [HttpGet]
     public async Task<DtoEventsAndRelationships> GetAll()
     {
