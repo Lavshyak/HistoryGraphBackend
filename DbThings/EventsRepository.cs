@@ -60,7 +60,7 @@ public class EventsRepository
     /// <param name="keywords">Ключевые слова. Пустые и пробельные игнорируются.</param>
     /// <param name="matchAll">true — событие должно содержать все слова (AND), false — любое (OR).</param>
     /// <param name="limit">Максимальное количество результатов, от 1 до 1000.</param>
-    public async Task<PureHistoryEvent[]> SearchByKeywords(string[] keywords, bool matchAll = true, int limit = 50)
+    public async Task<PureHistoryEvent[]> SearchByKeywords(string[]? keywords, bool matchAll = true, int limit = 50)
     {
         var terms = (keywords ?? [])
             .Where(k => !string.IsNullOrWhiteSpace(k))

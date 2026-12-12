@@ -134,3 +134,7 @@ if (app.Configuration.GetValue("Migrations:RunOnStartup", true))
 #endregion AppConfiguration
 
 app.Run();
+
+// Required by WebApplicationFactory<Program> in the e2e test project: top-level statements
+// generate an internal Program class, the tests need it to be public.
+public partial class Program;

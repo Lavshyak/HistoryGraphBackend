@@ -45,7 +45,7 @@ public class HistoryController : ControllerBase
     /// <param name="Limit">
     /// Maximum number of events to return, clamped to 1..1000. Default 50.
     /// </param>
-    public record SearchParams(string[] Keywords, bool MatchAll = true, int Limit = 50);
+    public record SearchParams(string[]? Keywords, bool MatchAll = true, int Limit = 50);
 
     /// <summary>
     /// Finds history events by keywords using the full-text index on HISTORY_EVENT.keywords.
@@ -71,7 +71,7 @@ public class HistoryController : ControllerBase
     public async Task<DtoPureHistoryEvent[]> Search([FromQuery] SearchParams searchParams)
     {
         var events = await _eventsRepository.SearchByKeywords(
-            searchParams.Keywords,
+            searchParams.Keywords ?? [],
             searchParams.MatchAll,
             searchParams.Limit);
 

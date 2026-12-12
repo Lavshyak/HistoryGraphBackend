@@ -78,8 +78,11 @@ public class MigrationsService
         {
             try
             {
-                await using var transaction1 = await _sessionMigrations.BeginTransactionAsync();
+                // Bookkeeping is a data write, the migration body is usually schema DDL. Neo4j forbids
+                // mixing writes and schema modifications in one transaction, so bookkeeping runs in its
+                // own implicit transaction before the migration transaction starts.
                 var wts = await BeginMigration(_sessionMigrations, new Migration(id, description));
+                await using var transaction1 = await _sessionMigrations.BeginTransactionAsync();
                 try
                 {
                     await func(transaction1);
@@ -110,16 +113,14 @@ public class MigrationsService
     {
         var wts = Guid.NewGuid().ToString();
         var cursor = await transaction.RunAsync($@"
-             MATCH (m:{Migration.Label} {{id: $id}})
-             RETURN true AS exists
-             UNION
-             CREATE (m:{Migration.Label} {{id: $id, description = $description, finished = false, wts = $wts}})
-             RETURN true AS success
+             MERGE (m:{Migration.Label} {{id: $id}})
+             ON CREATE SET m.description = $description, m.finished = false, m.wts = $wts
+             RETURN m.wts = $wts AS success
         ", new
         {
             id = migration.Id,
             description = migration.Description,
-            wts = Guid.NewGuid().ToString()
+            wts = wts
         });
 
         var record = await cursor.SingleAsync();
