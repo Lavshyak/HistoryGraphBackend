@@ -24,6 +24,18 @@
 - Gotcha: empty query to `queryNodes` throws — repo returns `[]` early.
 - Range-index alternative (exact tags) not implemented: `CREATE INDEX ... ON (e.keywords)` indexes each array element; `toLower()` in WHERE kills index usage.
 
+## OpenAPI / Swagger docs
+- `WebApi/WebApi.csproj`: `GenerateDocumentationFile=true`, `NoWarn=1591`. XML comments feed Swashbuckle.
+- `Program.cs` SwaggerGen: `IncludeXmlComments(WebApi.xml)`, title `HistoryGraph API`, tag = controller.
+- Swashbuckle 9 maps positional record `<param>` docs to schema property descriptions. Keep them.
+- `<list>` in `<remarks>` is NOT converted to markdown — renders raw tags. Use `<para>- item</para>` lines instead.
+- Swagger UI + `/swagger/v1/swagger.json` only when `ASPNETCORE_ENVIRONMENT=Development`. `AddOpenApi()` also registered -> `/openapi/v1.json` (no UI).
+- Committed snapshot `docs/openapi.json`; regenerate with `./docs/generate-openapi.sh` (build + run + curl + strip `servers`).
+- Gotcha: Swashbuckle 9 writes `openapi: 3.0.4`; JetBrains Rider / older Swagger UI viewers reject it ("does not specify a valid version field") — they only allow 3.0.0..3.0.3. Script downgrades snapshot version string to `3.0.3`. Live `/swagger/v1/swagger.json` still 3.0.4; view via browser Swagger UI, not Rider preview.
+- Offline generation needs dummy `NEO4J__*` env + `Migrations__RunOnStartup=false`. New config gate in `Program.cs`, default `true` -> production behavior unchanged.
+- `servers` built from `X-Forwarded-Proto`/Host/`X-Forwarded-Prefix` -> host-specific; script removes them from snapshot.
+- Swashbuckle CLI would start the real app (migrations) -> not used.
+
 ## Container / host environment
 - Container `webtop-hgf-ai`, ip 172.30.10.3/24, WSL2 kernel. No default route -> internet only via squid `172.30.10.2:3128` (HTTP(S)_PROXY env set; no_proxy includes 172.30.10.0/24). Direct `curl` without proxy fails.
 - Host filesystem is 9p/drvfs share of Windows `C:\`; only mounted subdirs visible: `/mnt/hgb`=`C:\CodeProjects\Startup\HistoryGraph\HistoryGraphBackend`, `/config`=webtop config, `/mnt/shared`=webtop shared. Arbitrary Windows paths NOT reachable.

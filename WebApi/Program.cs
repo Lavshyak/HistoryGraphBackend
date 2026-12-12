@@ -1,3 +1,4 @@
+using System.Reflection;
 using System.Text.Json;
 using DbThings;
 using Microsoft.AspNetCore.HttpOverrides;
@@ -44,7 +45,26 @@ builder.Services.AddControllers();
 builder.Services.AddOpenApi();
 builder.Services.AddSwaggerGen(options =>
 {
-    options.SwaggerDoc("v1", new OpenApiInfo { Title = "My API", Version = "v1" });
+    options.SwaggerDoc("v1", new OpenApiInfo
+    {
+        Title = "HistoryGraph API",
+        Version = "v1",
+        Description =
+            "Backend for the HistoryGraph service: historical events as a graph " +
+            "(nodes = history events, edges = relations between them). " +
+            "Sources of truth: `GET /History/Search` (full-text keyword search) " +
+            "and `GET /History/GetAll` (whole graph in one response).",
+    });
+
+    // Descriptions come from XML comments (see <GenerateDocumentationFile> in WebApi.csproj).
+    var xmlPath = Path.Combine(AppContext.BaseDirectory, $"{Assembly.GetExecutingAssembly().GetName().Name}.xml");
+    if (File.Exists(xmlPath))
+    {
+        options.IncludeXmlComments(xmlPath, includeControllerXmlComments: true);
+    }
+
+    // Keep operations grouped by controller (History/Search, History/GetAll, ...).
+    options.TagActionsBy(api => [api.ActionDescriptor.RouteValues["controller"] ?? "default"]);
 });
 
 builder.Services.AddCors(options =>
@@ -102,6 +122,9 @@ app.UseAuthorization();
 
 app.MapControllers();
 
+// Migrations touch Neo4j at startup. They can be disabled for offline runs
+// (e.g. generating OpenAPI/Swagger without a database): Migrations__RunOnStartup=false
+if (app.Configuration.GetValue("Migrations:RunOnStartup", true))
 {
     using var scope = app.Services.CreateScope();
     var migrations = scope.ServiceProvider.GetRequiredService<MigrationsService>();

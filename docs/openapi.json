@@ -1,0 +1,426 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "HistoryGraph API",
+    "description": "Backend for the HistoryGraph service: historical events as a graph (nodes = history events, edges = relations between them). Sources of truth: `GET /History/Search` (full-text keyword search) and `GET /History/GetAll` (whole graph in one response).",
+    "version": "v1"
+  },
+  "paths": {
+    "/History/Search": {
+      "get": {
+        "tags": [
+          "History"
+        ],
+        "summary": "Finds history events by keywords using the full-text index on HISTORY_EVENT.keywords.",
+        "description": "\nReturns matching events ranked by Lucene relevance. Example:\n```GET /History/Search?Keywords=наука&Keywords=открытие&MatchAll=true&Limit=50```\n\nMatching rules:\n\n- Lucene full-text search with the `russian` analyzer: case-insensitive, words are stemmed, so «открытия» matches «открытие».\n\n- Each keyword list entry is tokenized. A tag like «XIX век» is searched as two tokens (`xix`, `век`); there is no phrase search.\n\n- No keywords (or only blank ones) returns `[]` immediately - that is not an error, the status is still 200.\n\n- Results are ordered by relevance (Lucene score, descending); there is no other sorting or paging - use `Limit` plus `MatchAll=false` to widen/narrow the result.\n\n- An unknown keyword simply produces an empty array, not 404.\n\nResponse item shape: `id` (GUID), `title`, `description`,\n            `keywords` (string array), `timeFrom`/`timeTo` (UTC ISO-8601, respectively the start and end of the event period).",
+        "parameters": [
+          {
+            "name": "Keywords",
+            "in": "query",
+            "description": "Terms to look for. Repeat the parameter for several words\n(`?Keywords=наука&Keywords=открытие`). Blank entries are ignored.",
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "name": "MatchAll",
+            "in": "query",
+            "description": "`true` (default) - event must contain every keyword (AND).\n            `false` - any keyword is enough (OR).",
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "Limit",
+            "in": "query",
+            "description": "Maximum number of events to return, clamped to 1..1000. Default 50.",
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/DtoPureHistoryEvent"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/History/GetAll": {
+      "get": {
+        "tags": [
+          "History"
+        ],
+        "summary": "Returns the whole graph: all nodes and all relations.",
+        "description": "Intended for the initial graph load of the frontend. No filtering, sorting or paging is applied.\n`relationships[*].label` carries the Neo4j relation type (e.g. `CONTINUES`, `INFLUENCED`),\nand `fromId`/`toId` reference `events[*].id`.",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DtoEventsAndRelationships"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/History/AddNodesAndEdges": {
+      "post": {
+        "tags": [
+          "History"
+        ],
+        "summary": "Imports events and relations into the graph in a single transaction.",
+        "description": "All-or-nothing: events are written first, then each relation group; the transaction is committed only\nwhen every step succeeds. Relations whose endpoints do not exist are silently skipped (Cypher `MATCH`).\nThe endpoint returns an empty body.",
+        "requestBody": {
+          "description": "Events and relations to import.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AddNodesAndEdgesInput"
+              }
+            },
+            "text/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AddNodesAndEdgesInput"
+              }
+            },
+            "application/*+json": {
+              "schema": {
+                "$ref": "#/components/schemas/AddNodesAndEdgesInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "AddNodesAndEdgesInput": {
+        "type": "object",
+        "properties": {
+          "pureHistoryEvents": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PureHistoryEvent"
+            },
+            "description": "Events to create. A missing/empty `id` is replaced with a new GUID.\nExisting events are merged by `id` and are **not** updated.",
+            "nullable": true
+          },
+          "relationsToAdd": {
+            "$ref": "#/components/schemas/RelationsToAdd"
+          }
+        },
+        "additionalProperties": false,
+        "description": "Payload of M:WebApi.Controllers.HistoryController.AddNodesAndEdges(WebApi.Controllers.HistoryController.AddNodesAndEdgesInput): events and relations to upsert in one transaction."
+      },
+      "DtoEventsAndRelationships": {
+        "type": "object",
+        "properties": {
+          "events": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DtoPureHistoryEvent"
+            },
+            "description": "All history events (graph nodes).",
+            "nullable": true
+          },
+          "relationships": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DtoPureRelationWithIdsAndLabel"
+            },
+            "description": "All relations between events (graph edges).",
+            "nullable": true
+          }
+        },
+        "additionalProperties": false,
+        "description": "Whole history graph in one payload: all nodes plus all edges."
+      },
+      "DtoPureHistoryEvent": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Stable event identifier; used as `fromId`/`toId` in relations.",
+            "format": "uuid"
+          },
+          "timeFrom": {
+            "type": "string",
+            "description": "Start of the event period (UTC).",
+            "format": "date-time"
+          },
+          "timeTo": {
+            "type": "string",
+            "description": "End of the event period (UTC).",
+            "format": "date-time"
+          },
+          "keywords": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Tags used by full-text search, e.g. «наука», «XIX век».",
+            "nullable": true
+          },
+          "title": {
+            "type": "string",
+            "description": "Short event title.",
+            "nullable": true
+          },
+          "description": {
+            "type": "string",
+            "description": "Free-form event description.",
+            "nullable": true
+          }
+        },
+        "additionalProperties": false,
+        "description": "A single historical event (a graph node)."
+      },
+      "DtoPureRelationWithIdsAndLabel": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Relation identifier.",
+            "format": "uuid"
+          },
+          "fromId": {
+            "type": "string",
+            "description": "Event id of the relation source (matches WebApi.Dtos.DtoPureHistoryEvent.Id).",
+            "format": "uuid"
+          },
+          "toId": {
+            "type": "string",
+            "description": "Event id of the relation target (matches WebApi.Dtos.DtoPureHistoryEvent.Id).",
+            "format": "uuid"
+          },
+          "label": {
+            "type": "string",
+            "description": "Neo4j relation type, e.g. `CONTINUES`, `INFLUENCED`.",
+            "nullable": true
+          }
+        },
+        "additionalProperties": false,
+        "description": "A directed relation between two events (a graph edge)."
+      },
+      "PureHistoryEvent": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "timeFrom": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "timeTo": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "keywords": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "nullable": true
+          },
+          "title": {
+            "type": "string",
+            "nullable": true
+          },
+          "description": {
+            "type": "string",
+            "nullable": true
+          }
+        },
+        "additionalProperties": false
+      },
+      "PureRelationContinue": {
+        "required": [
+          "fromId",
+          "id",
+          "toId"
+        ],
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "fromId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "toId": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "additionalProperties": false
+      },
+      "PureRelationPureInfluenced": {
+        "required": [
+          "fromId",
+          "id",
+          "toId"
+        ],
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "fromId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "toId": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "additionalProperties": false
+      },
+      "PureRelationPureReferences": {
+        "required": [
+          "fromId",
+          "id",
+          "toId"
+        ],
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "fromId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "toId": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "additionalProperties": false
+      },
+      "PureRelationPureRelates": {
+        "required": [
+          "fromId",
+          "id",
+          "toId"
+        ],
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "fromId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "toId": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "additionalProperties": false
+      },
+      "PureRelationPureRelatesTheme": {
+        "required": [
+          "fromId",
+          "id",
+          "toId"
+        ],
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "fromId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "toId": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "additionalProperties": false
+      },
+      "RelationsToAdd": {
+        "type": "object",
+        "properties": {
+          "continues": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PureRelationContinue"
+            },
+            "nullable": true
+          },
+          "influenceds": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PureRelationPureInfluenced"
+            },
+            "nullable": true
+          },
+          "referencess": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PureRelationPureReferences"
+            },
+            "nullable": true
+          },
+          "relatess": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PureRelationPureRelates"
+            },
+            "nullable": true
+          },
+          "themeRelatess": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PureRelationPureRelatesTheme"
+            },
+            "nullable": true
+          }
+        },
+        "additionalProperties": false
+      }
+    }
+  },
+  "tags": [
+    {
+      "name": "History",
+      "description": "History graph endpoints: keyword search, full graph dump and graph import."
+    }
+  ]
+}
