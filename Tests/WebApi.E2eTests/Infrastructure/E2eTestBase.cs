@@ -6,7 +6,7 @@ namespace WebApi.E2eTests.Infrastructure;
 
 /// <summary>
 /// Base class for e2e tests: resets the history database before every test and exposes small API helpers
-/// (<c>/History/GetAll</c>, <c>/History/Search</c>, <c>/History/AddNodesAndEdges</c>).
+/// (<c>/History/GetAll</c>, <c>/History/Search</c>, <c>/History/AddNodesAndEdges</c>, <c>/History/DeleteAll</c>).
 /// </summary>
 [Collection(Neo4jE2eCollection.Name)]
 public abstract class E2eTestBase : IAsyncLifetime
@@ -66,5 +66,12 @@ public abstract class E2eTestBase : IAsyncLifetime
         var response = await Client.GetAsync(url);
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         return (await response.Content.ReadFromJsonAsync<DtoPureHistoryEvent[]>())!;
+    }
+
+    protected async Task<DtoDeleteAllResult> DeleteAllAsync()
+    {
+        var response = await Client.DeleteAsync("/History/DeleteAll");
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        return (await response.Content.ReadFromJsonAsync<DtoDeleteAllResult>())!;
     }
 }

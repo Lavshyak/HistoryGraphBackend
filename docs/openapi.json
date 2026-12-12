@@ -83,6 +83,28 @@
         }
       }
     },
+    "/History/DeleteAll": {
+      "delete": {
+        "tags": [
+          "History"
+        ],
+        "summary": "Deletes every node and every relation from the graph.",
+        "description": "\nDestructive and idempotent: the whole history graph is wiped with `DETACH DELETE`, so relations\n            disappear together with their nodes. Indexes and constraints are kept; an empty graph returns zeros.\n\nThere is no confirmation step, filtering, dry run or restore - the deletion is committed immediately.",
+        "operationId": "DeleteAll",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DtoDeleteAllResult"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/History/AddNodesAndEdges": {
       "post": {
         "tags": [
@@ -173,6 +195,27 @@
         },
         "additionalProperties": false,
         "description": "Result of `POST /History/AddNodesAndEdges`: mappings of client ids to server ids.\nKeys are client ids sent in the request; values are the server ids actually written to the graph."
+      },
+      "DtoDeleteAllResult": {
+        "required": [
+          "deletedNodes",
+          "deletedRelations"
+        ],
+        "type": "object",
+        "properties": {
+          "deletedNodes": {
+            "type": "integer",
+            "description": "Number of deleted nodes.",
+            "format": "int32"
+          },
+          "deletedRelations": {
+            "type": "integer",
+            "description": "Number of deleted relations.",
+            "format": "int32"
+          }
+        },
+        "additionalProperties": false,
+        "description": "Result of `DELETE /History/DeleteAll`: how much was removed from the graph."
       },
       "DtoEventsAndRelationships": {
         "required": [
@@ -355,7 +398,7 @@
   "tags": [
     {
       "name": "History",
-      "description": "History graph endpoints: keyword search, full graph dump and graph import."
+      "description": "History graph endpoints: keyword search, full graph dump, graph import and full graph wipe."
     }
   ]
 }

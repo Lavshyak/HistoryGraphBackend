@@ -19,6 +19,11 @@ public class EventsRepository
 
     public record EventsAndRelationships(PureHistoryEvent[] Events, PureRelationWithIdsAndLabel[] Relations);
 
+    /// <summary>How many nodes and relations were removed by <see cref="DeleteAll"/>.</summary>
+    /// <param name="Nodes">Number of deleted nodes.</param>
+    /// <param name="Relations">Number of deleted relations.</param>
+    public record DeletedGraph(int Nodes, int Relations);
+
     /// <summary>Client id to server id mappings produced while adding nodes and edges.</summary>
     /// <param name="Events">Event ids: client id -&gt; server id written to the graph.</param>
     /// <param name="Relations">Relation ids: client id -&gt; server id written to the graph.</param>
@@ -52,6 +57,32 @@ public class EventsRepository
         }).ToArray();
         
         return new EventsAndRelationships(historyEvents, relationships);
+    }
+
+    /// <summary>
+    /// Deletes every node of the history database together with all its relations.
+    /// </summary>
+    /// <remarks>
+    /// Runs <c>DETACH DELETE</c> on all nodes, so relations are removed implicitly. Schema (indexes and
+    /// constraints) is kept. Counts are collected before the deletion, inside the same query.
+    /// </remarks>
+    /// <returns>Counts of the removed nodes and relations.</returns>
+    public async Task<DeletedGraph> DeleteAll()
+    {
+        var result = await _session.RunAsync(@"
+            MATCH (n)
+            WITH collect(n) AS nodes
+            OPTIONAL MATCH ()-[r]->()
+            WITH nodes, collect(r) AS relations
+            WITH nodes, size(nodes) AS deletedNodes, size(relations) AS deletedRelations
+            FOREACH (node IN nodes | DETACH DELETE node)
+            RETURN deletedNodes, deletedRelations
+        ");
+
+        var record = await result.SingleAsync();
+        return new DeletedGraph(
+            (int)record["deletedNodes"].As<long>(),
+            (int)record["deletedRelations"].As<long>());
     }
 
     /// <summary>

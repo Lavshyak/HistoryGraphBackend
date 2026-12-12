@@ -9,7 +9,7 @@ using WebApi.Dtos;
 namespace WebApi.Controllers;
 
 /// <summary>
-/// History graph endpoints: keyword search, full graph dump and graph import.
+/// History graph endpoints: keyword search, full graph dump, graph import and full graph wipe.
 /// </summary>
 /// <remarks>
 /// Routes follow <c>{controller}/{action}</c>, so every operation lives under <c>/History/</c>.
@@ -104,6 +104,23 @@ public class HistoryController : ControllerBase
         var rels = getAllResult.Relations.Select(DtoPureRelationWithIdsAndLabel.FromPureRelationWithIdsAndLabel);
         var result = new DtoEventsAndRelationships(events, rels);
         return result;
+    }
+
+    /// <summary>
+    /// Deletes every node and every relation from the graph.
+    /// </summary>
+    /// <remarks>
+    /// <para>Destructive and idempotent: the whole history graph is wiped with <c>DETACH DELETE</c>, so relations
+    /// disappear together with their nodes. Indexes and constraints are kept; an empty graph returns zeros.</para>
+    /// <para>There is no confirmation step, filtering, dry run or restore - the deletion is committed immediately.</para>
+    /// </remarks>
+    /// <returns>Counts of the removed nodes and relations.</returns>
+    [HttpDelete]
+    [ProducesResponseType(typeof(DtoDeleteAllResult), StatusCodes.Status200OK)]
+    public async Task<DtoDeleteAllResult> DeleteAll()
+    {
+        var deleted = await _eventsRepository.DeleteAll();
+        return new DtoDeleteAllResult(deleted.Nodes, deleted.Relations);
     }
 
     /// <summary>

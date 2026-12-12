@@ -35,6 +35,13 @@
 - Breaking: request JSON keys are now `events` / `relations` (was `pureHistoryEvents` / `relationsToAdd`), response is no longer empty.
 - OpenAPI snapshot regenerated.
 
+## Full graph wipe
+- `DELETE /History/DeleteAll` -> `DtoDeleteAllResult(DeletedNodes, DeletedRelations)`. Wipes whole history DB, indexes/constraints stay.
+- Repo `EventsRepository.DeleteAll()` -> nested record `DeletedGraph(int Nodes, int Relations)`.
+- Cypher one query: `MATCH (n) WITH collect(n) AS nodes OPTIONAL MATCH ()-[r]->() WITH nodes, collect(r) AS relations WITH nodes, size(nodes) AS deletedNodes, size(relations) AS deletedRelations FOREACH (node IN nodes | DETACH DELETE node) RETURN deletedNodes, deletedRelations`. Counts computed BEFORE delete (no property access on deleted entities).
+- Counts are Neo4j INTEGER -> `As<long>()`, cast to int.
+- No confirmation/auth/restore. Idempotent, empty graph -> 0/0. Migration `seed` not touched, only history DB nodes (migrations DB separate).
+
 ## OpenAPI / Swagger docs
 - Two documents, same controllers: `/openapi/v1.json` (`MapOpenApi`, client generation) and `/swagger/v1/swagger.json` (`Swashbuckle`, UI). Both Development-only.
 - Packages: `Microsoft.AspNetCore.OpenApi` 9.0.23, `Swashbuckle.AspNetCore` 9.0.6.
