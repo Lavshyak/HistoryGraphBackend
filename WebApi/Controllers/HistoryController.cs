@@ -1,3 +1,4 @@
+using System.ComponentModel.DataAnnotations;
 using System.Text.Json;
 using DbThings;
 using DbThings.PureEntities;
@@ -37,6 +38,11 @@ public class HistoryController : ControllerBase
     /// <param name="Keywords">
     /// Terms to look for. Repeat the parameter for several words
     /// (<c>?Keywords=наука&amp;Keywords=открытие</c>). Blank entries are ignored.
+    /// <para>
+    /// Only the repeated form is supported: the parameter name is literally <c>Keywords</c>. Bracket
+    /// notation such as <c>Keywords[]=наука</c> (used by some clients and query serializers) is not bound;
+    /// it is ignored, so the request behaves like one without keywords and returns <c>200 []</c>.
+    /// </para>
     /// </param>
     /// <param name="MatchAll">
     /// <c>true</c> (default) - event must contain every keyword (AND).
@@ -57,6 +63,7 @@ public class HistoryController : ControllerBase
     /// <para>- Lucene full-text search with the <c>russian</c> analyzer: case-insensitive, words are stemmed, so «открытия» matches «открытие».</para>
     /// <para>- Each keyword list entry is tokenized. A tag like «XIX век» is searched as two tokens (<c>xix</c>, <c>век</c>); there is no phrase search.</para>
     /// <para>- No keywords (or only blank ones) returns <c>[]</c> immediately - that is not an error, the status is still 200.</para>
+    /// <para>- Array query syntax <c>Keywords[]=</c> is not supported and counts as no keywords; use repeated <c>Keywords=</c> parameters.</para>
     /// <para>- Results are ordered by relevance (Lucene score, descending); there is no other sorting or paging - use <c>Limit</c> plus <c>MatchAll=false</c> to widen/narrow the result.</para>
     /// <para>- An unknown keyword simply produces an empty array, not 404.</para>
     /// <para>Response item shape: <c>id</c> (GUID), <c>title</c>, <c>description</c>,
@@ -123,7 +130,7 @@ public class HistoryController : ControllerBase
     [ProducesResponseType(typeof(DtoAddNodesAndEdgesResult), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(string), StatusCodes.Status400BadRequest)]
     public async Task<Results<Ok<DtoAddNodesAndEdgesResult>, BadRequest<string>>> AddNodesAndEdges(
-        DtoAddNodesAndEdgesInput nodesAndEdgesInput)
+        [Required] DtoAddNodesAndEdgesInput nodesAndEdgesInput)
     {
         _logger.LogDebug(JsonSerializer.Serialize(nodesAndEdgesInput));
 

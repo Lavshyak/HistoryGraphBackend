@@ -1,0 +1,26 @@
+#жирновато для текущей стадии разработки, так что "отключил"
+name: OpenAPI snapshot
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check-openapi-snapshot:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '9.0.x'
+
+      # No Neo4j is needed: the script disables startup migrations.
+      - name: Regenerate docs/openapi.json
+        run: ./docs/generate-openapi.sh
+
+      - name: Fail when the committed snapshot is stale
+        run: git diff --exit-code -- docs/openapi.json

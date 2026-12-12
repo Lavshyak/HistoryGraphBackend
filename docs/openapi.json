@@ -12,12 +12,13 @@
           "History"
         ],
         "summary": "Finds history events by keywords using the full-text index on HISTORY_EVENT.keywords.",
-        "description": "\nReturns matching events ranked by Lucene relevance. Example:\n```GET /History/Search?Keywords=наука&Keywords=открытие&MatchAll=true&Limit=50```\n\nMatching rules:\n\n- Lucene full-text search with the `russian` analyzer: case-insensitive, words are stemmed, so «открытия» matches «открытие».\n\n- Each keyword list entry is tokenized. A tag like «XIX век» is searched as two tokens (`xix`, `век`); there is no phrase search.\n\n- No keywords (or only blank ones) returns `[]` immediately - that is not an error, the status is still 200.\n\n- Results are ordered by relevance (Lucene score, descending); there is no other sorting or paging - use `Limit` plus `MatchAll=false` to widen/narrow the result.\n\n- An unknown keyword simply produces an empty array, not 404.\n\nResponse item shape: `id` (GUID), `title`, `description`,\n            `keywords` (string array), `timeFrom`/`timeTo` (UTC ISO-8601, respectively the start and end of the event period).",
+        "description": "\nReturns matching events ranked by Lucene relevance. Example:\n```GET /History/Search?Keywords=наука&Keywords=открытие&MatchAll=true&Limit=50```\n\nMatching rules:\n\n- Lucene full-text search with the `russian` analyzer: case-insensitive, words are stemmed, so «открытия» matches «открытие».\n\n- Each keyword list entry is tokenized. A tag like «XIX век» is searched as two tokens (`xix`, `век`); there is no phrase search.\n\n- No keywords (or only blank ones) returns `[]` immediately - that is not an error, the status is still 200.\n\n- Array query syntax `Keywords[]=` is not supported and counts as no keywords; use repeated `Keywords=` parameters.\n\n- Results are ordered by relevance (Lucene score, descending); there is no other sorting or paging - use `Limit` plus `MatchAll=false` to widen/narrow the result.\n\n- An unknown keyword simply produces an empty array, not 404.\n\nResponse item shape: `id` (GUID), `title`, `description`,\n            `keywords` (string array), `timeFrom`/`timeTo` (UTC ISO-8601, respectively the start and end of the event period).",
+        "operationId": "Search",
         "parameters": [
           {
             "name": "Keywords",
             "in": "query",
-            "description": "Terms to look for. Repeat the parameter for several words\n(`?Keywords=наука&Keywords=открытие`). Blank entries are ignored.",
+            "description": "Terms to look for. Repeat the parameter for several words\n(`?Keywords=наука&Keywords=открытие`). Blank entries are ignored.\n\nOnly the repeated form is supported: the parameter name is literally `Keywords`. Bracket\nnotation such as `Keywords[]=наука` (used by some clients and query serializers) is not bound;\nit is ignored, so the request behaves like one without keywords and returns `200 []`.",
             "schema": {
               "type": "array",
               "items": {
@@ -67,6 +68,7 @@
         ],
         "summary": "Returns the whole graph: all nodes and all relations.",
         "description": "Intended for the initial graph load of the frontend. No filtering, sorting or paging is applied.\n`relationships[*].label` carries the Neo4j relation type (e.g. `CONTINUES`, `INFLUENCED`),\nand `fromId`/`toId` reference `events[*].id`.",
+        "operationId": "GetAll",
         "responses": {
           "200": {
             "description": "OK",
@@ -88,6 +90,7 @@
         ],
         "summary": "Adds events and relations to the graph in a single transaction and returns client-id to server-id mappings.",
         "description": "\nAll-or-nothing: events are written first, then each relation group; the transaction is committed only\n            when every step succeeds.\n\nId assignment: for every event and relation whose `id` is not present in the graph yet, the server\n            generates a new GUIDv7 and uses it instead of the client id. Ids that already exist in the graph are kept and\n            the corresponding entity is **not** updated (events are merged by id on create only). Events/relations sent\n            with `Guid.Empty` are created but cannot be mapped, so they are absent from the response mappings.\n\nRelation `fromId`/`toId` may reference existing server ids or client ids of\n            `events` from the same request; client ids are translated to the generated server ids.\n\nRelations whose endpoints do not exist are silently skipped (Cypher `MATCH`).\n\nDuplicate non-empty ids inside the request are rejected with `400 Bad Request`.",
+        "operationId": "AddNodesAndEdges",
         "requestBody": {
           "description": "Events and relations to add.",
           "content": {
@@ -95,18 +98,9 @@
               "schema": {
                 "$ref": "#/components/schemas/DtoAddNodesAndEdgesInput"
               }
-            },
-            "text/json": {
-              "schema": {
-                "$ref": "#/components/schemas/DtoAddNodesAndEdgesInput"
-              }
-            },
-            "application/*+json": {
-              "schema": {
-                "$ref": "#/components/schemas/DtoAddNodesAndEdgesInput"
-              }
             }
-          }
+          },
+          "required": true
         },
         "responses": {
           "200": {
@@ -154,6 +148,10 @@
         "description": "Payload of `POST /History/AddNodesAndEdges`: events and relations to add in one transaction."
       },
       "DtoAddNodesAndEdgesResult": {
+        "required": [
+          "eventIds",
+          "relationIds"
+        ],
         "type": "object",
         "properties": {
           "eventIds": {
@@ -162,8 +160,7 @@
               "type": "string",
               "format": "uuid"
             },
-            "description": "Mapping for newly created events. Events whose id already existed in the graph keep their id and are absent here.\nEvents sent with `Guid.Empty` are created but cannot be mapped, so they are absent too.",
-            "nullable": true
+            "description": "Mapping for newly created events. Events whose id already existed in the graph keep their id and are absent here.\nEvents sent with `Guid.Empty` are created but cannot be mapped, so they are absent too."
           },
           "relationIds": {
             "type": "object",
@@ -171,14 +168,17 @@
               "type": "string",
               "format": "uuid"
             },
-            "description": "Mapping for newly created relations, same rules as EventIds.",
-            "nullable": true
+            "description": "Mapping for newly created relations, same rules as EventIds."
           }
         },
         "additionalProperties": false,
         "description": "Result of `POST /History/AddNodesAndEdges`: mappings of client ids to server ids.\nKeys are client ids sent in the request; values are the server ids actually written to the graph."
       },
       "DtoEventsAndRelationships": {
+        "required": [
+          "events",
+          "relationships"
+        ],
         "type": "object",
         "properties": {
           "events": {
@@ -186,22 +186,28 @@
             "items": {
               "$ref": "#/components/schemas/DtoPureHistoryEvent"
             },
-            "description": "All history events (graph nodes).",
-            "nullable": true
+            "description": "All history events (graph nodes)."
           },
           "relationships": {
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/DtoPureRelationWithIdsAndLabel"
             },
-            "description": "All relations between events (graph edges).",
-            "nullable": true
+            "description": "All relations between events (graph edges)."
           }
         },
         "additionalProperties": false,
         "description": "Whole history graph in one payload: all nodes plus all edges."
       },
       "DtoPureHistoryEvent": {
+        "required": [
+          "description",
+          "id",
+          "keywords",
+          "timeFrom",
+          "timeTo",
+          "title"
+        ],
         "type": "object",
         "properties": {
           "id": {
@@ -224,24 +230,27 @@
             "items": {
               "type": "string"
             },
-            "description": "Tags used by full-text search, e.g. «наука», «XIX век».",
-            "nullable": true
+            "description": "Tags used by full-text search, e.g. «наука», «XIX век»."
           },
           "title": {
             "type": "string",
-            "description": "Short event title.",
-            "nullable": true
+            "description": "Short event title."
           },
           "description": {
             "type": "string",
-            "description": "Free-form event description.",
-            "nullable": true
+            "description": "Free-form event description."
           }
         },
         "additionalProperties": false,
         "description": "A single historical event (a graph node)."
       },
       "DtoPureRelationWithIdsAndLabel": {
+        "required": [
+          "fromId",
+          "id",
+          "label",
+          "toId"
+        ],
         "type": "object",
         "properties": {
           "id": {
@@ -261,14 +270,18 @@
           },
           "label": {
             "type": "string",
-            "description": "Neo4j relation type, e.g. `CONTINUES`, `INFLUENCED`.",
-            "nullable": true
+            "description": "Neo4j relation type, e.g. `CONTINUES`, `INFLUENCED`."
           }
         },
         "additionalProperties": false,
         "description": "A directed relation between two events (a graph edge)."
       },
       "DtoRelation": {
+        "required": [
+          "fromId",
+          "id",
+          "toId"
+        ],
         "type": "object",
         "properties": {
           "id": {

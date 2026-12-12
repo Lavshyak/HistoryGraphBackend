@@ -1,4 +1,4 @@
-# AGENTS_MEMORY
+# AGENTS_MEMORY.md
 
 ## Project map
 - `DbThings` — neo4j access: `EventsRepository`, `MigrationsService`, pure entities.
@@ -36,16 +36,26 @@
 - OpenAPI snapshot regenerated.
 
 ## OpenAPI / Swagger docs
+- Two documents, same controllers: `/openapi/v1.json` (`MapOpenApi`, client generation) and `/swagger/v1/swagger.json` (`Swashbuckle`, UI). Both Development-only.
+- Packages: `Microsoft.AspNetCore.OpenApi` 9.0.23, `Swashbuckle.AspNetCore` 9.0.6.
+- KNOWN BUG dotnet/aspnetcore#61194: repeated complex type in several arrays -> first keeps `$ref`, rest get `items: {}` or unrooted `Reference.Id = "#/properties/..."` (`ReferenceV3 = "#/components/schemas/#/..."`). Fixed only in .NET 10, NOT in any 9.0.x. Workaround: `WebApi/OpenApi/OpenApiWorkarounds.RestoreArrayItemReferences`, registered via `AddOpenApi(options.AddSchemaTransformer(...))`. Do not remove: kubb turns empty items into `unknown[]`.
+- Required parity: `SupportNonNullableReferenceTypes()` alone only clears `nullable`; add `NonNullableReferenceTypesAsRequired()` (ref types) + `RequiredNonNullableValueTypesSchemaFilter` (Guid/value types). Controller body param needs `[Required]`, else Swashbuckle leaves `requestBody.required` absent (`IsRequiredParameter` ignores non-nullable param without attribute).
+- operationId parity: action name (`Search`, `GetAll`, `AddNodesAndEdges`) via Swashbuckle `CustomOperationIds(OpenApiWorkarounds.GetOperationId)` and MapOpenApi `AddOperationTransformer(AssignOperationId)`. Route shape no longer leaks into client names.
+- Request content types: MVC advertises `application/json`, `text/json`, `application/*+json`; both docs are trimmed to `application/json` by `JsonRequestContentTypeOperationFilter` / `NormalizeRequestContent`. Runtime formatters unchanged.
+- Regression tests: `Tests/WebApi.E2eTests/OpenApiDocumentTests.cs` (5 refs, operationIds, one content type, required parity).
+- `docs/openapi.json` from `./docs/generate-openapi.sh` (Swashbuckle, strips `servers`, version 3.0.3). CI `.github/workflows/openapi.yml` regenerates and fails on drift.
 - `WebApi/WebApi.csproj`: `GenerateDocumentationFile=true`, `NoWarn=1591`. XML comments feed Swashbuckle.
 - `Program.cs` SwaggerGen: `IncludeXmlComments(WebApi.xml)`, title `HistoryGraph API`, tag = controller.
 - Swashbuckle 9 maps positional record `<param>` docs to schema property descriptions. Keep them.
 - `<list>` in `<remarks>` is NOT converted to markdown — renders raw tags. Use `<para>- item</para>` lines instead.
-- Swagger UI + `/swagger/v1/swagger.json` only when `ASPNETCORE_ENVIRONMENT=Development`. `AddOpenApi()` also registered -> `/openapi/v1.json` (no UI).
-- Committed snapshot `docs/openapi.json`; regenerate with `./docs/generate-openapi.sh` (build + run + curl + strip `servers`).
 - Gotcha: Swashbuckle 9 writes `openapi: 3.0.4`; JetBrains Rider / older Swagger UI viewers reject it ("does not specify a valid version field") — they only allow 3.0.0..3.0.3. Script downgrades snapshot version string to `3.0.3`. Live `/swagger/v1/swagger.json` still 3.0.4; view via browser Swagger UI, not Rider preview.
 - Offline generation needs dummy `NEO4J__*` env + `Migrations__RunOnStartup=false`. New config gate in `Program.cs`, default `true` -> production behavior unchanged.
 - `servers` built from `X-Forwarded-Proto`/Host/`X-Forwarded-Prefix` -> host-specific; script removes them from snapshot.
 - Swashbuckle CLI would start the real app (migrations) -> not used.
+
+## CORS
+- `Cors__DefaultPolicy__OriginsJsonArray` has no default in appsettings; must be set via env (docker-compose / e2e / scripts).
+- docker-compose allows both `http://localhost:5173` and `http://127.0.0.1:5173` (Vite can be opened via either origin).
 
 ## Container / host environment
 - Container `webtop-hgf-ai`, ip 172.30.10.3/24, WSL2 kernel. No default route -> internet only via squid `172.30.10.2:3128` (HTTP(S)_PROXY env set; no_proxy includes 172.30.10.0/24). Direct `curl` without proxy fails.
@@ -73,6 +83,7 @@
 
 ## Search API contract
 - `GET /History/Search` without `Keywords` returns `200 []` (documented). `SearchParams.Keywords` is `string[]?`; non-nullable made `[ApiController]` return `400` on a missing query parameter.
+- Only repeated `?Keywords=a&Keywords=b` is bound. `Keywords[]=a` (axios/Kubb array syntax) is NOT supported: ignored -> `200 []`. Documented in XML/OpenAPI; frontend must use `paramsSerializer: { indexes: null }`.
 - `EventsRepository.SearchByKeywords(string[]? keywords, ...)` accepts null and returns `[]`.
 
 ## Useful commands

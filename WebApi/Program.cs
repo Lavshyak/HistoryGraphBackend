@@ -3,6 +3,7 @@ using System.Text.Json;
 using DbThings;
 using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.OpenApi.Models;
+using WebApi.OpenApi;
 
 Console.WriteLine("Program.cs start");
 
@@ -42,7 +43,13 @@ T GetRequiredConfigurationValue<T>(string key)
 
 builder.Services.AddControllers();
 // Learn more about configuring OpenAPI at https://aka.ms/aspnet/openapi
-builder.Services.AddOpenApi();
+builder.Services.AddOpenApi(options =>
+{
+    // Both workarounds keep /openapi/v1.json in sync with /swagger/v1/swagger.json.
+    options.AddSchemaTransformer(OpenApiWorkarounds.RestoreArrayItemReferences);
+    options.AddOperationTransformer(OpenApiWorkarounds.AssignOperationId);
+    options.AddOperationTransformer(OpenApiWorkarounds.NormalizeRequestContent);
+});
 builder.Services.AddSwaggerGen(options =>
 {
     options.SwaggerDoc("v1", new OpenApiInfo
@@ -65,6 +72,17 @@ builder.Services.AddSwaggerGen(options =>
 
     // Keep operations grouped by controller (History/Search, History/GetAll, ...).
     options.TagActionsBy(api => [api.ActionDescriptor.RouteValues["controller"] ?? "default"]);
+
+    // <Nullable>enable</Nullable> in WebApi.csproj: non-nullable members become required and not nullable.
+    options.SupportNonNullableReferenceTypes();
+    options.NonNullableReferenceTypesAsRequired();
+    options.SchemaFilter<RequiredNonNullableValueTypesSchemaFilter>();
+
+    // Same operationId contract as /openapi/v1.json: Search, GetAll, AddNodesAndEdges.
+    options.CustomOperationIds(OpenApiWorkarounds.GetOperationId);
+
+    // Advertise only application/json for request bodies (MVC also accepts text/json and application/*+json).
+    options.OperationFilter<JsonRequestContentTypeOperationFilter>();
 });
 
 builder.Services.AddCors(options =>
