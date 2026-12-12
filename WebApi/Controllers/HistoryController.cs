@@ -100,37 +100,56 @@ public class HistoryController : ControllerBase
     }
 
     /// <summary>
-    /// Payload of <see cref="AddNodesAndEdges"/>: events and relations to upsert in one transaction.
-    /// </summary>
-    /// <param name="PureHistoryEvents">
-    /// Events to create. A missing/empty <c>id</c> is replaced with a new GUID.
-    /// Existing events are merged by <c>id</c> and are **not** updated.
-    /// </param>
-    /// <param name="RelationsToAdd">
-    /// Relations grouped by type: <c>continues</c>, <c>influenceds</c>, <c>referencess</c>,
-    /// <c>relatess</c>, <c>themeRelatess</c>. Each relation references existing events by <c>fromId</c>/<c>toId</c>.
-    /// </param>
-    public record AddNodesAndEdgesInput(PureHistoryEvent[] PureHistoryEvents, EventsRepository.RelationsToAdd RelationsToAdd);
-
-    /// <summary>
-    /// Imports events and relations into the graph in a single transaction.
+    /// Adds events and relations to the graph in a single transaction and returns client-id to server-id mappings.
     /// </summary>
     /// <remarks>
-    /// All-or-nothing: events are written first, then each relation group; the transaction is committed only
-    /// when every step succeeds. Relations whose endpoints do not exist are silently skipped (Cypher <c>MATCH</c>).
-    /// The endpoint returns an empty body.
+    /// <para>All-or-nothing: events are written first, then each relation group; the transaction is committed only
+    /// when every step succeeds.</para>
+    /// <para>Id assignment: for every event and relation whose <c>id</c> is not present in the graph yet, the server
+    /// generates a new GUIDv7 and uses it instead of the client id. Ids that already exist in the graph are kept and
+    /// the corresponding entity is **not** updated (events are merged by id on create only). Events/relations sent
+    /// with <c>Guid.Empty</c> are created but cannot be mapped, so they are absent from the response mappings.</para>
+    /// <para>Relation <c>fromId</c>/<c>toId</c> may reference existing server ids or client ids of
+    /// <c>events</c> from the same request; client ids are translated to the generated server ids.</para>
+    /// <para>Relations whose endpoints do not exist are silently skipped (Cypher <c>MATCH</c>).</para>
+    /// <para>Duplicate non-empty ids inside the request are rejected with <c>400 Bad Request</c>.</para>
     /// </remarks>
-    /// <param name="nodesAndEdgesInput">Events and relations to import.</param>
-    /// <returns><c>200 OK</c> with an empty body on success.</returns>
+    /// <param name="nodesAndEdgesInput">Events and relations to add.</param>
+    /// <returns>
+    /// <c>200 OK</c> with <see cref="DtoAddNodesAndEdgesResult"/>: two dictionaries mapping client ids to the server
+    /// ids written to the graph (only newly created entities are listed).
+    /// </returns>
     [HttpPost]
-    [ProducesResponseType(StatusCodes.Status200OK)]
-    public async Task<Ok> AddNodesAndEdges(AddNodesAndEdgesInput nodesAndEdgesInput)
+    [ProducesResponseType(typeof(DtoAddNodesAndEdgesResult), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(string), StatusCodes.Status400BadRequest)]
+    public async Task<Results<Ok<DtoAddNodesAndEdgesResult>, BadRequest<string>>> AddNodesAndEdges(
+        DtoAddNodesAndEdgesInput nodesAndEdgesInput)
     {
         _logger.LogDebug(JsonSerializer.Serialize(nodesAndEdgesInput));
+
+        var historyEvents = (nodesAndEdgesInput.Events ?? [])
+            .Select(e => e.ToPureHistoryEvent())
+            .ToArray();
+        var relationsToAdd = nodesAndEdgesInput.Relations?.ToRelationsToAdd()
+                             ?? new EventsRepository.RelationsToAdd();
+
+        var duplicateIds = historyEvents
+            .Where(e => e.Id != Guid.Empty)
+            .Select(e => e.Id)
+            .Concat(relationsToAdd.AllRelations().Where(r => r.Id != Guid.Empty).Select(r => r.Id))
+            .GroupBy(id => id)
+            .Where(group => group.Count() > 1)
+            .Select(group => group.Key)
+            .ToArray();
+        if (duplicateIds.Length > 0)
+        {
+            return TypedResults.BadRequest($"Duplicate ids in request: {string.Join(", ", duplicateIds)}");
+        }
+
         var transaction = await _eventsRepository.BeginTransactionAsync();
-        await _eventsRepository.AddEvents(nodesAndEdgesInput.PureHistoryEvents, transaction);
-        await _eventsRepository.AddRelations(nodesAndEdgesInput.RelationsToAdd, transaction);
+        var mappings = await _eventsRepository.AddNodesAndEdges(historyEvents, relationsToAdd, transaction);
         await transaction.CommitAsync();
-        return TypedResults.Ok();
+
+        return TypedResults.Ok(new DtoAddNodesAndEdgesResult(mappings.Events, mappings.Relations));
     }
 }

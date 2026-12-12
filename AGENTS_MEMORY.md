@@ -24,6 +24,17 @@
 - Gotcha: empty query to `queryNodes` throws — repo returns `[]` early.
 - Range-index alternative (exact tags) not implemented: `CREATE INDEX ... ON (e.keywords)` indexes each array element; `toLower()` in WHERE kills index usage.
 
+## AddNodesAndEdges id mapping
+- `POST /History/AddNodesAndEdges` body = `WebApi.Dtos.DtoAddNodesAndEdgesInput` (`Events`, `Relations`), response = `DtoAddNodesAndEdgesResult` = maps clientId -> serverId.
+- New events/relations get `Guid.CreateVersion7()`. Id present in Neo4j -> kept as is, entity NOT updated, absent from map. `Guid.Empty` -> created, not mapped (no key).
+- Relation `fromId`/`toId` translated through event map; ids not in map pass through (existing server nodes). Order-independent within one request.
+- Duplicate non-empty ids in request -> `400 Bad Request` (checked in controller across events + all relation groups).
+- Flow: controller DTO -> pure -> repo `AddNodesAndEdges(events, rels, tx)` -> `EnsureEventIds`/`MapRelationEndpoints`/`EnsureRelationIds` -> `AddEvents` + `AddRelations` -> `IdMappings`.
+- Existence checks: `MATCH (e:HISTORY_EVENT {id: id})` and `MATCH ()-[r]->() WHERE r.id = id`; relationship id has no index -> full rel scan.
+- `DtoRelation` is one type for all 5 relation groups; `DtoRelationsToAdd` arrays are nullable, missing/null = empty.
+- Breaking: request JSON keys are now `events` / `relations` (was `pureHistoryEvents` / `relationsToAdd`), response is no longer empty.
+- OpenAPI snapshot regenerated.
+
 ## OpenAPI / Swagger docs
 - `WebApi/WebApi.csproj`: `GenerateDocumentationFile=true`, `NoWarn=1591`. XML comments feed Swashbuckle.
 - `Program.cs` SwaggerGen: `IncludeXmlComments(WebApi.xml)`, title `HistoryGraph API`, tag = controller.

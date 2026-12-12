@@ -18,6 +18,11 @@ public class EventsRepository
     public async Task<IAsyncTransaction> BeginTransactionAsync() => await _session.BeginTransactionAsync();
 
     public record EventsAndRelationships(PureHistoryEvent[] Events, PureRelationWithIdsAndLabel[] Relations);
+
+    /// <summary>Client id to server id mappings produced while adding nodes and edges.</summary>
+    /// <param name="Events">Event ids: client id -&gt; server id written to the graph.</param>
+    /// <param name="Relations">Relation ids: client id -&gt; server id written to the graph.</param>
+    public record IdMappings(Dictionary<Guid, Guid> Events, Dictionary<Guid, Guid> Relations);
     public async Task<EventsAndRelationships> GetAll()
     {
         var result = await _session.RunAsync(@"
@@ -120,7 +125,7 @@ public class EventsRepository
         {
             if (historyEvent.Id == Guid.Empty)
             {
-                historyEvent.Id = Guid.NewGuid();
+                historyEvent.Id = Guid.CreateVersion7();
             }
         }
 
@@ -162,6 +167,174 @@ public class EventsRepository
         return await AddEvents(historyEvents, _session);
     }
 
+    /// <summary>
+    /// Adds events and relations in one call, assigning GUIDv7 server ids to new entities.
+    /// </summary>
+    /// <remarks>
+    /// A client id is kept when a node/relation with that id already exists in the graph; otherwise a new GUIDv7 is
+    /// generated. Relation endpoints are translated through the event id mapping, so relations may reference either
+    /// existing server ids or client ids of the events added in the same call.
+    /// </remarks>
+    /// <param name="historyEvents">Events to add. Ids are rewritten in place.</param>
+    /// <param name="relationsToAdd">Relations to add. Endpoints and ids are rewritten in a copy.</param>
+    /// <param name="queryRunner">Session or transaction to run everything in.</param>
+    /// <returns>Mappings client id -&gt; server id for newly created events and relations.</returns>
+    public async Task<IdMappings> AddNodesAndEdges(
+        PureHistoryEvent[] historyEvents,
+        RelationsToAdd relationsToAdd,
+        IAsyncQueryRunner queryRunner)
+    {
+        var eventIdMappings = await EnsureEventIds(historyEvents, queryRunner);
+        var mappedRelations = MapRelationEndpoints(relationsToAdd, eventIdMappings);
+        var relationIdMappings = await EnsureRelationIds(mappedRelations, queryRunner);
+
+        await AddEvents(historyEvents, queryRunner);
+        await AddRelations(mappedRelations, queryRunner);
+
+        return new IdMappings(eventIdMappings, relationIdMappings);
+    }
+
+    private static async Task<Dictionary<Guid, Guid>> EnsureEventIds(
+        PureHistoryEvent[] historyEvents,
+        IAsyncQueryRunner queryRunner)
+    {
+        var requestedIds = historyEvents
+            .Where(e => e.Id != Guid.Empty)
+            .Select(e => e.Id)
+            .Distinct()
+            .ToArray();
+
+        var existingIds = await GetExistingEventIds(requestedIds, queryRunner);
+        var mappings = new Dictionary<Guid, Guid>();
+
+        foreach (var historyEvent in historyEvents)
+        {
+            if (existingIds.Contains(historyEvent.Id))
+            {
+                continue;
+            }
+
+            var serverId = Guid.CreateVersion7();
+            if (historyEvent.Id != Guid.Empty)
+            {
+                mappings[historyEvent.Id] = serverId;
+            }
+
+            historyEvent.Id = serverId;
+        }
+
+        return mappings;
+    }
+
+    private static async Task<Dictionary<Guid, Guid>> EnsureRelationIds(
+        RelationsToAdd relationsToAdd,
+        IAsyncQueryRunner queryRunner)
+    {
+        var relations = relationsToAdd.AllRelations().ToArray();
+        var requestedIds = relations
+            .Where(r => r.Id != Guid.Empty)
+            .Select(r => r.Id)
+            .Distinct()
+            .ToArray();
+
+        var existingIds = await GetExistingRelationIds(requestedIds, queryRunner);
+        var mappings = new Dictionary<Guid, Guid>();
+
+        foreach (var relation in relations)
+        {
+            if (existingIds.Contains(relation.Id))
+            {
+                continue;
+            }
+
+            var serverId = Guid.CreateVersion7();
+            if (relation.Id != Guid.Empty)
+            {
+                mappings[relation.Id] = serverId;
+            }
+
+            relation.Id = serverId;
+        }
+
+        return mappings;
+    }
+
+    private static RelationsToAdd MapRelationEndpoints(
+        RelationsToAdd relationsToAdd,
+        Dictionary<Guid, Guid> eventIdMappings)
+    {
+        Guid Map(Guid id) => eventIdMappings.GetValueOrDefault(id, id);
+
+        return new RelationsToAdd
+        {
+            Continues = relationsToAdd.Continues.Select(r => new PureRelationContinue
+            {
+                Id = r.Id,
+                FromId = Map(r.FromId),
+                ToId = Map(r.ToId)
+            }).ToList(),
+            Influenceds = relationsToAdd.Influenceds.Select(r => new PureRelationPureInfluenced
+            {
+                Id = r.Id,
+                FromId = Map(r.FromId),
+                ToId = Map(r.ToId)
+            }).ToList(),
+            Referencess = relationsToAdd.Referencess.Select(r => new PureRelationPureReferences
+            {
+                Id = r.Id,
+                FromId = Map(r.FromId),
+                ToId = Map(r.ToId)
+            }).ToList(),
+            Relatess = relationsToAdd.Relatess.Select(r => new PureRelationPureRelates
+            {
+                Id = r.Id,
+                FromId = Map(r.FromId),
+                ToId = Map(r.ToId)
+            }).ToList(),
+            ThemeRelatess = relationsToAdd.ThemeRelatess.Select(r => new PureRelationPureRelatesTheme
+            {
+                Id = r.Id,
+                FromId = Map(r.FromId),
+                ToId = Map(r.ToId)
+            }).ToList(),
+        };
+    }
+
+    private static async Task<HashSet<Guid>> GetExistingEventIds(Guid[] ids, IAsyncQueryRunner queryRunner)
+    {
+        if (ids.Length == 0)
+        {
+            return [];
+        }
+
+        var result = await queryRunner.RunAsync(@"
+            UNWIND $Ids AS id
+            MATCH (e:HISTORY_EVENT {id: id})
+            RETURN e.id AS id
+        ", new { Ids = ids.Select(id => id.ToString()).ToArray() });
+
+        var records = await result.ToListAsync();
+        return records.Select(record => Guid.Parse(record["id"].As<string>())).ToHashSet();
+    }
+
+    private static async Task<HashSet<Guid>> GetExistingRelationIds(Guid[] ids, IAsyncQueryRunner queryRunner)
+    {
+        if (ids.Length == 0)
+        {
+            return [];
+        }
+
+        var result = await queryRunner.RunAsync(@"
+            UNWIND $Ids AS id
+            MATCH ()-[r]->()
+            WHERE r.id = id
+            RETURN DISTINCT r.id AS id
+        ", new { Ids = ids.Select(id => id.ToString()).ToArray() });
+
+        var records = await result.ToListAsync();
+        return records.Select(record => Guid.Parse(record["id"].As<string>())).ToHashSet();
+    }
+
     public class RelationsToAdd
     {
         public List<PureRelationContinue> Continues { get; set; } = [];
@@ -170,6 +343,16 @@ public class EventsRepository
         public List<PureRelationPureRelates> Relatess { get; set; } = [];
 
         public List<PureRelationPureRelatesTheme> ThemeRelatess { get; set; } = [];
+
+        /// <summary>All relations of every group as a single sequence.</summary>
+        public IEnumerable<IPureRelationWithIds> AllRelations()
+        {
+            return Continues.Cast<IPureRelationWithIds>()
+                .Concat(Influenceds)
+                .Concat(Referencess)
+                .Concat(Relatess)
+                .Concat(ThemeRelatess);
+        }
     }
 
     public async Task<bool> AddRelations(RelationsToAdd relationsToAdd)
@@ -190,7 +373,7 @@ public class EventsRepository
             foreach (var r in relations)
             {
                 if (r.Id == Guid.Empty)
-                    r.Id = Guid.NewGuid();
+                    r.Id = Guid.CreateVersion7();
             }
 
             // Подготавливаем данные для UNWIND

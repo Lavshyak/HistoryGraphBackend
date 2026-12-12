@@ -86,31 +86,48 @@
         "tags": [
           "History"
         ],
-        "summary": "Imports events and relations into the graph in a single transaction.",
-        "description": "All-or-nothing: events are written first, then each relation group; the transaction is committed only\nwhen every step succeeds. Relations whose endpoints do not exist are silently skipped (Cypher `MATCH`).\nThe endpoint returns an empty body.",
+        "summary": "Adds events and relations to the graph in a single transaction and returns client-id to server-id mappings.",
+        "description": "\nAll-or-nothing: events are written first, then each relation group; the transaction is committed only\n            when every step succeeds.\n\nId assignment: for every event and relation whose `id` is not present in the graph yet, the server\n            generates a new GUIDv7 and uses it instead of the client id. Ids that already exist in the graph are kept and\n            the corresponding entity is **not** updated (events are merged by id on create only). Events/relations sent\n            with `Guid.Empty` are created but cannot be mapped, so they are absent from the response mappings.\n\nRelation `fromId`/`toId` may reference existing server ids or client ids of\n            `events` from the same request; client ids are translated to the generated server ids.\n\nRelations whose endpoints do not exist are silently skipped (Cypher `MATCH`).\n\nDuplicate non-empty ids inside the request are rejected with `400 Bad Request`.",
         "requestBody": {
-          "description": "Events and relations to import.",
+          "description": "Events and relations to add.",
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/AddNodesAndEdgesInput"
+                "$ref": "#/components/schemas/DtoAddNodesAndEdgesInput"
               }
             },
             "text/json": {
               "schema": {
-                "$ref": "#/components/schemas/AddNodesAndEdgesInput"
+                "$ref": "#/components/schemas/DtoAddNodesAndEdgesInput"
               }
             },
             "application/*+json": {
               "schema": {
-                "$ref": "#/components/schemas/AddNodesAndEdgesInput"
+                "$ref": "#/components/schemas/DtoAddNodesAndEdgesInput"
               }
             }
           }
         },
         "responses": {
           "200": {
-            "description": "OK"
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DtoAddNodesAndEdgesResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
           }
         }
       }
@@ -118,23 +135,48 @@
   },
   "components": {
     "schemas": {
-      "AddNodesAndEdgesInput": {
+      "DtoAddNodesAndEdgesInput": {
         "type": "object",
         "properties": {
-          "pureHistoryEvents": {
+          "events": {
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/PureHistoryEvent"
+              "$ref": "#/components/schemas/DtoPureHistoryEvent"
             },
-            "description": "Events to create. A missing/empty `id` is replaced with a new GUID.\nExisting events are merged by `id` and are **not** updated.",
+            "description": "Events to add. The client may send its own ids (temporary/client-generated); the server replaces every id that\ndoes not exist in the graph with a new GUIDv7 and returns the mapping. Ids that already exist are kept as is\nand the event is not updated.",
             "nullable": true
           },
-          "relationsToAdd": {
-            "$ref": "#/components/schemas/RelationsToAdd"
+          "relations": {
+            "$ref": "#/components/schemas/DtoRelationsToAdd"
           }
         },
         "additionalProperties": false,
-        "description": "Payload of M:WebApi.Controllers.HistoryController.AddNodesAndEdges(WebApi.Controllers.HistoryController.AddNodesAndEdgesInput): events and relations to upsert in one transaction."
+        "description": "Payload of `POST /History/AddNodesAndEdges`: events and relations to add in one transaction."
+      },
+      "DtoAddNodesAndEdgesResult": {
+        "type": "object",
+        "properties": {
+          "eventIds": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Mapping for newly created events. Events whose id already existed in the graph keep their id and are absent here.\nEvents sent with `Guid.Empty` are created but cannot be mapped, so they are absent too.",
+            "nullable": true
+          },
+          "relationIds": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Mapping for newly created relations, same rules as EventIds.",
+            "nullable": true
+          }
+        },
+        "additionalProperties": false,
+        "description": "Result of `POST /History/AddNodesAndEdges`: mappings of client ids to server ids.\nKeys are client ids sent in the request; values are the server ids actually written to the graph."
       },
       "DtoEventsAndRelationships": {
         "type": "object",
@@ -164,7 +206,7 @@
         "properties": {
           "id": {
             "type": "string",
-            "description": "Stable event identifier; used as `fromId`/`toId` in relations.",
+            "description": "Event identifier. On import (`AddNodesAndEdges`) the client may send its own (temporary) id;\nthe server replaces ids unknown to the graph with new ones and returns the mapping.",
             "format": "uuid"
           },
           "timeFrom": {
@@ -226,194 +268,74 @@
         "additionalProperties": false,
         "description": "A directed relation between two events (a graph edge)."
       },
-      "PureHistoryEvent": {
+      "DtoRelation": {
         "type": "object",
         "properties": {
           "id": {
             "type": "string",
-            "format": "uuid"
-          },
-          "timeFrom": {
-            "type": "string",
-            "format": "date-time"
-          },
-          "timeTo": {
-            "type": "string",
-            "format": "date-time"
-          },
-          "keywords": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            },
-            "nullable": true
-          },
-          "title": {
-            "type": "string",
-            "nullable": true
-          },
-          "description": {
-            "type": "string",
-            "nullable": true
-          }
-        },
-        "additionalProperties": false
-      },
-      "PureRelationContinue": {
-        "required": [
-          "fromId",
-          "id",
-          "toId"
-        ],
-        "type": "object",
-        "properties": {
-          "id": {
-            "type": "string",
+            "description": "Client-side relation id. `Guid.Empty` means \"no client id\": the server generates one and does not report it.\nIf the id already exists in the graph it is kept as is, otherwise it is replaced with a new server id.",
             "format": "uuid"
           },
           "fromId": {
             "type": "string",
+            "description": "Id of the source node: a client id of a node from the same request or an existing server id.\nClient ids are translated to the generated server ids.",
             "format": "uuid"
           },
           "toId": {
             "type": "string",
+            "description": "Id of the target node, same rules as FromId.",
             "format": "uuid"
           }
         },
-        "additionalProperties": false
+        "additionalProperties": false,
+        "description": "A relation (edge) to add, referencing nodes by their ids."
       },
-      "PureRelationPureInfluenced": {
-        "required": [
-          "fromId",
-          "id",
-          "toId"
-        ],
-        "type": "object",
-        "properties": {
-          "id": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "fromId": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "toId": {
-            "type": "string",
-            "format": "uuid"
-          }
-        },
-        "additionalProperties": false
-      },
-      "PureRelationPureReferences": {
-        "required": [
-          "fromId",
-          "id",
-          "toId"
-        ],
-        "type": "object",
-        "properties": {
-          "id": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "fromId": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "toId": {
-            "type": "string",
-            "format": "uuid"
-          }
-        },
-        "additionalProperties": false
-      },
-      "PureRelationPureRelates": {
-        "required": [
-          "fromId",
-          "id",
-          "toId"
-        ],
-        "type": "object",
-        "properties": {
-          "id": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "fromId": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "toId": {
-            "type": "string",
-            "format": "uuid"
-          }
-        },
-        "additionalProperties": false
-      },
-      "PureRelationPureRelatesTheme": {
-        "required": [
-          "fromId",
-          "id",
-          "toId"
-        ],
-        "type": "object",
-        "properties": {
-          "id": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "fromId": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "toId": {
-            "type": "string",
-            "format": "uuid"
-          }
-        },
-        "additionalProperties": false
-      },
-      "RelationsToAdd": {
+      "DtoRelationsToAdd": {
         "type": "object",
         "properties": {
           "continues": {
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/PureRelationContinue"
+              "$ref": "#/components/schemas/DtoRelation"
             },
+            "description": "`CONTINUE` relations: history event -> history event.",
             "nullable": true
           },
           "influenceds": {
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/PureRelationPureInfluenced"
+              "$ref": "#/components/schemas/DtoRelation"
             },
+            "description": "`INFLUENCED` relations: history event -> history event.",
             "nullable": true
           },
           "referencess": {
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/PureRelationPureReferences"
+              "$ref": "#/components/schemas/DtoRelation"
             },
+            "description": "`REFERENCES` relations: history event -> history event.",
             "nullable": true
           },
           "relatess": {
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/PureRelationPureRelates"
+              "$ref": "#/components/schemas/DtoRelation"
             },
+            "description": "`RELATES` relations: history event -> history theme.",
             "nullable": true
           },
           "themeRelatess": {
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/PureRelationPureRelatesTheme"
+              "$ref": "#/components/schemas/DtoRelation"
             },
+            "description": "`THEME_RELATES` relations: history theme -> history theme.",
             "nullable": true
           }
         },
-        "additionalProperties": false
+        "additionalProperties": false,
+        "description": "Relations to add, grouped by Neo4j relation type. Omitted groups are treated as empty."
       }
     }
   },
