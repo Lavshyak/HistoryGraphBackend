@@ -20,11 +20,17 @@ public class HistoryController : ControllerBase
         _eventsRepository = eventsRepository;
     }
 
-    public record SearchParams(string[] Keywords);
+    public record SearchParams(string[] Keywords, bool MatchAll = true, int Limit = 50);
+
     [HttpGet]
-    public async Task Search(SearchParams searchParams)
+    public async Task<DtoPureHistoryEvent[]> Search([FromQuery] SearchParams searchParams)
     {
-        
+        var events = await _eventsRepository.SearchByKeywords(
+            searchParams.Keywords,
+            searchParams.MatchAll,
+            searchParams.Limit);
+
+        return events.Select(DtoPureHistoryEvent.FromPureHistoryEvent).ToArray();
     }
 
     [HttpGet]

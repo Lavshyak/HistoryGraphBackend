@@ -203,5 +203,18 @@ public class MigrationsService
                 $"CREATE INDEX rel_range_index_{PureRelationPureRelatesTheme.Label} FOR ()-[r:{PureRelationPureRelatesTheme.Label}]-() ON (r.id)");
             var l5 = await c4.ToListAsync();
         });
+
+        await TryApplyMigrationToHistory("3", "Full-text индекс по ключевым словам событий", async transaction =>
+        {
+            // Полнотекстовый индекс (Lucene) по массиву keywords.
+            // Russian-анализатор приводит регистр и стеммит слова.
+            var cursor = await transaction.RunAsync(@"
+                CREATE FULLTEXT INDEX history_event_keywords_ft IF NOT EXISTS
+                FOR (e:HISTORY_EVENT)
+                ON EACH [e.keywords]
+                OPTIONS { indexConfig: { `fulltext.analyzer`: 'russian' } }
+            ");
+            var list = await cursor.ToListAsync();
+        });
     }
 }
