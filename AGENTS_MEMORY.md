@@ -60,6 +60,12 @@
 - `servers` built from `X-Forwarded-Proto`/Host/`X-Forwarded-Prefix` -> host-specific; script removes them from snapshot.
 - Swashbuckle CLI would start the real app (migrations) -> not used.
 
+## Licensing / hosting
+- LICENSE v1.1-backend: proprietary source-available. GitHub repo https://github.com/Lavshyak/HistoryGraphBackend stays public as-is. Active dev only on Owner's private self-hosted Forgejo. Falny (Forgejo account granted access) in Schedule A.
+- Forbidden: Falny pushing/mirroring/syncing Forgejo code/commits to GitHub or any public location. Owner may publish Forgejo commits (incl. Falny's) to GitHub.
+- Falny GitHub fork may be updated only with commits Owner already pushed to GitHub repo. CONTRIBUTING.md reflects rules.
+- Same arrangement as frontend repo `/mnt/hgf`.
+
 ## CORS
 - `Cors__DefaultPolicy__OriginsJsonArray` has no default in appsettings; must be set via env (docker-compose / e2e / scripts).
 - docker-compose allows both `http://localhost:5173` and `http://127.0.0.1:5173` (Vite can be opened via either origin).
